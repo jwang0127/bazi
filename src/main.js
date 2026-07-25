@@ -95,7 +95,40 @@ function renderChart() {
   document.querySelector('#scroll-settings').addEventListener('click', () => document.querySelector('#settings-dialog').showModal());
 }
 
-async function requestAiAnalysis() { const output = document.querySelector('#ai-output'); if (!state.apiKey) { document.querySelector('#settings-dialog').showModal(); showToast('请先配置 DeepSeek API Key'); return; } const button = document.querySelector('#ai-analysis'); button.disabled = true; output.innerHTML = '<div class="loading-card"><span class="spinner"></span>正在把命盘翻译成清晰的文字…</div>'; const c = state.chart; const prompt = `你是一位谨慎的中国传统命理文化研究者。请基于以下已排好的八字，输出中文分析，使用“倾向、可能、有迹象”等措辞，不做绝对预测，不给医疗/财务确定建议。结构包括：日主强弱、五行结构、十神关系、大运提示、事业/关系/身心建议、3条可用于自我观察的历史事件校准问题。明确说明仅供传统文化学习与娱乐参考。\n命盘：${JSON.stringify(c)}`; try { const response = await fetch('https://api.deepseek.com/chat/completions', { method:'POST', headers:{'Content-Type':'application/json','Authorization':`Bearer ${state.apiKey}`}, body:JSON.stringify({model:'deepseek-chat',messages:[{role:'system',content:'你输出温和、克制、结构清晰的中文传统文化分析。'},{role:'user',content:prompt}],temperature:0.7,stream:false}) }); if (!response.ok) throw new Error(`DeepSeek 请求失败（${response.status}）`); const json = await response.json(); const text = json.choices?.[0]?.message?.content || '未能获得分析结果'; output.innerHTML = `<div class="ai-card"><div class="card-title">DEEPSEEK READING <span>AI 辅助解读</span></div><div class="markdown">${formatText(text)}</div><small>提示：AI 解读可能有误，请将其作为传统文化视角下的自我观察材料。</small></div>`; } catch (error) { output.innerHTML = `<div class="error-card">${escapeHtml(error.message)}<br><small>请检查 API Key、网络连接与 DeepSeek 账户状态。</small></div>`; } finally { button.disabled = false; } }
+async function requestAiAnalysis() {
+  const output = document.querySelector('#ai-output');
+  if (!state.apiKey) { document.querySelector('#settings-dialog').showModal(); showToast('请先配置 DeepSeek API Key'); return; }
+  const button = document.querySelector('#ai-analysis');
+  button.disabled = true;
+  output.innerHTML = '<div class="loading-card"><span class="spinner"></span>正在把命盘翻译成清晰的文字…</div>';
+  const c = state.chart;
+  const prompt = `你是一位谨慎的中国传统命理文化研究者。请基于以下已排好的八字，输出中文分析，使用“倾向、可能、有迹象”等措辞，不做绝对预测，不给医疗/财务确定建议。结构包括：日主强弱、五行结构、十神关系、大运提示、事业/关系/身心建议、3条可用于自我观察的历史事件校准问题。明确说明仅供传统文化学习与娱乐参考。\n命盘：${JSON.stringify(c)}`;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 60000);
+  try {
+    const response = await fetch('https://api.deepseek.com/chat/completions', {
+      method:'POST',
+      headers:{'Content-Type':'application/json','Authorization':`Bearer ${state.apiKey}`},
+      body:JSON.stringify({model:'deepseek-v4-flash',messages:[{role:'system',content:'你输出温和、克制、结构清晰的中文传统文化分析。'},{role:'user',content:prompt}],temperature:0.7,stream:false}),
+      signal: controller.signal
+    });
+    const raw = await response.text();
+    let payload = {};
+    try { payload = raw ? JSON.parse(raw) : {}; } catch { payload = {}; }
+    if (!response.ok) {
+      const detail = payload.error?.message || payload.message || `HTTP ${response.status}`;
+      throw new Error(`DeepSeek 请求失败：${detail}`);
+    }
+    const text = payload.choices?.[0]?.message?.content || '未能获得分析结果';
+    output.innerHTML = `<div class="ai-card"><div class="card-title">DEEPSEEK READING <span>AI 辅助解读</span></div><div class="markdown">${formatText(text)}</div><small>提示：AI 解读可能有误，请将其作为传统文化视角下的自我观察材料。</small></div>`;
+  } catch (error) {
+    const message = error.name === 'AbortError' ? 'DeepSeek 请求超时，请检查网络或稍后重试。' : error.message;
+    output.innerHTML = `<div class="error-card">${escapeHtml(message)}<br><small>API Key 不会上传到本项目服务器，仅用于当前浏览器向 DeepSeek 发起请求。</small></div>`;
+  } finally {
+    clearTimeout(timeout);
+    button.disabled = false;
+  }
+}
 
 function saveChart(chart) { state.saved = [chart, ...state.saved.filter(item => item.id !== chart.id)].slice(0,12); localStorage.setItem(STORAGE_KEY, JSON.stringify(state.saved)); renderSaved(); showToast('命盘已保存在本地'); }
 function loadSaved() { try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]'); } catch { return []; } }
