@@ -89,7 +89,7 @@ function renderChart() {
     <div class="pillars">${c.pillars.map(p => `<div class="pillar-card"><span class="pillar-label">${p.label}</span><strong class="${ELEMENT_TONE[p.element]}">${p.gan}</strong><strong class="${ELEMENT_TONE[WUXING[p.zhi]]}">${p.zhi}</strong><small>${p.element} · 藏${p.hidden.join('、')}</small></div>`).join('')}</div>
     <div class="result-grid"><div class="insight-card"><div class="card-title">日主 <span>DAY MASTER</span></div><div class="master-symbol ${ELEMENT_TONE[WUXING[c.dayMaster]]}">${c.dayMaster}</div><h3>${WUXING[c.dayMaster]} · ${YANG_GAN.has(c.dayMaster) ? '阳' : '阴'}性</h3><p>日柱天干是命盘的中心。接下来从得令、得地、得势三个角度观察日主强弱。</p></div><div class="insight-card elements-card"><div class="card-title">五行结构 <span>ELEMENTS</span></div>${Object.entries(c.elements).map(([key,value]) => `<div class="element-row"><b>${key}</b><div class="bar"><i class="${ELEMENT_TONE[key]}" style="width:${Math.min(100, value/2.1*100)}%"></i></div><span>${value.toFixed(1)}</span></div>`).join('')}<small class="card-foot">藏干按辅助权重计入 · 仅作结构参考</small></div></div>
     <div class="luck-card"><div class="card-title">大运排列 <span>MAJOR CYCLES</span><small>顺逆排 · 每十年一运</small></div><div class="luck-track">${c.luck.map(l => `<div class="luck-item ${l.active?'active':''}"><b>${l.value}</b><span>${l.age}</span><small>${l.years}</small></div>`).join('')}</div></div>
-    <div class="analysis-preview"><div><div class="card-title">命理分析 <span>READING</span></div><h3>让复杂术语，回到你的生活语境</h3><p>基于四柱、五行、十神与大运，生成一份中性、可读、带有不确定性边界的传统文化解读。</p></div><button class="text-button" id="scroll-settings">配置 DeepSeek <b>→</b></button></div><div id="ai-output"></div>`;
+    <div class="analysis-preview"><div><div class="card-title">命理分析 <span>READING</span></div><h3>让复杂术语，回到你的生活语境</h3><p>基于四柱、五行、十神与大运，生成一份中性、可读、带有不确定性边界的传统文化解读，并给出未来 30 天与 90 天的近期建议。</p></div><button class="text-button" id="scroll-settings">配置 DeepSeek <b>→</b></button></div><div id="ai-output"></div>`;
   document.querySelector('#save-chart').addEventListener('click', () => saveChart(c));
   document.querySelector('#ai-analysis').addEventListener('click', requestAiAnalysis);
   document.querySelector('#scroll-settings').addEventListener('click', () => document.querySelector('#settings-dialog').showModal());
@@ -102,7 +102,8 @@ async function requestAiAnalysis() {
   button.disabled = true;
   output.innerHTML = '<div class="loading-card"><span class="spinner"></span>正在把命盘翻译成清晰的文字…</div>';
   const c = state.chart;
-  const prompt = `你是一位谨慎的中国传统命理文化研究者。请基于以下已排好的八字，输出中文分析，使用“倾向、可能、有迹象”等措辞，不做绝对预测，不给医疗/财务确定建议。结构包括：日主强弱、五行结构、十神关系、大运提示、事业/关系/身心建议、3条可用于自我观察的历史事件校准问题。明确说明仅供传统文化学习与娱乐参考。\n命盘：${JSON.stringify(c)}`;
+  const currentDate = new Date().toLocaleDateString('zh-CN');
+  const prompt = `你是一位谨慎的中国传统命理文化研究者。请基于以下已排好的八字，输出中文分析，使用“倾向、可能、有迹象”等措辞，不做绝对预测，不给医疗/财务确定建议。当前日期是${currentDate}。结构必须包括：日主强弱、五行结构、十神关系、大运提示、事业/关系/身心建议、近期建议、3条可用于自我观察的历史事件校准问题。近期建议请单独使用“近期建议（未来30天）”和“近期建议（未来90天）”两个小标题，分别给出事业/学习、关系沟通、作息与身心、可执行行动、需要留意的风险各1-2条，建议要具体但不要制造焦虑，也不要声称能确定预测结果。明确说明仅供传统文化学习与娱乐参考。\n命盘：${JSON.stringify(c)}`;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 60000);
   try {
