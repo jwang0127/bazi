@@ -4,18 +4,22 @@ import './style.css';
 const STORAGE_KEY = 'xuanheng-bazi-charts';
 const DEEPSEEK_KEY = 'xuanheng-deepseek-api-key';
 const PROVIDER_KEY = 'xuanheng-ai-provider';
+const OPENAI_MODEL_KEY = 'xuanheng-openai-model';
+const openaiModels = [
+  { id: 'gpt-6.3-astra', name: 'GPT-6.3 Astra', tier: '旗舰 · 费用较高' },
+  { id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol', tier: '均衡' },
+  { id: 'gpt-5.4-mini', name: 'GPT-5.4 mini', tier: '经济' }
+];
+const savedModel = localStorage.getItem(OPENAI_MODEL_KEY);
 const providers = {
   deepseek: {
     name: 'DeepSeek',
     endpoint: 'https://api.deepseek.com/chat/completions',
-    model: 'deepseek-v4-flash',
-    options: { temperature: 0.7 }
+    model: 'deepseek-v4-flash'
   },
   openai: {
     name: 'OpenAI',
-    endpoint: 'https://api.openai.com/v1/chat/completions',
-    model: 'gpt-5.4-mini',
-    options: { store: false }
+    endpoint: 'https://api.openai.com/v1/responses'
   }
 };
 const GAN = ['甲','乙','丙','丁','戊','己','庚','辛','壬','癸'];
@@ -30,6 +34,7 @@ const state = {
   chart: null,
   saved: loadSaved(),
   provider: localStorage.getItem(PROVIDER_KEY) === 'openai' ? 'openai' : 'deepseek',
+  openaiModel: openaiModels.find(model => model.id === savedModel) ?? openaiModels[0],
   keys: { deepseek: localStorage.getItem(DEEPSEEK_KEY) || '', openai: '' }
 };
 
@@ -69,8 +74,13 @@ document.querySelector('#app').innerHTML = `
         <p class="muted">密钥保存在当前浏览器中。清空后保存即可移除。</p>
       </div>
       <div id="openai-fields" hidden>
+        <label>OpenAI 模型
+          <select id="openai-model">
+            ${openaiModels.map(model => `<option value="${model.id}">${model.name} · ${model.tier}</option>`).join('')}
+          </select>
+        </label>
         <label>OpenAI API Key<input type="password" id="openai-key" placeholder="sk-..." autocomplete="off" /></label>
-        <p class="muted">使用 GPT-5.4 mini。密钥仅在当前页面有效，刷新或关闭后需重新输入。请仅在可信设备上使用个人密钥。</p>
+        <p class="muted">模型选择会保存在浏览器中。密钥仅在当前页面有效，刷新后需重新输入。请仅在可信设备上使用。</p>
       </div>
       <p class="muted">点击解读时，浏览器会将密钥和命盘数据直接发送给所选服务商，可能产生 API 费用。姓名和出生地点不会发送。</p>
       <div class="dialog-actions">
@@ -87,12 +97,14 @@ form.elements.calendar.addEventListener('change', () => { document.querySelector
 form.addEventListener('submit', (event) => { event.preventDefault(); try { state.chart = makeChart(new FormData(form)); renderChart(); } catch (error) { showToast(error.message || '请检查出生信息'); } });
 const settings = document.querySelector('#settings-dialog');
 const providerSelect = document.querySelector('#ai-provider');
+const modelSelect = document.querySelector('#openai-model');
 const keyFields = {
   deepseek: document.querySelector('#deepseek-key'),
   openai: document.querySelector('#openai-key')
 };
 
 function updateSettingsFields() {
+  modelSelect.disabled = providerSelect.value !== 'openai';
   for (const [id, input] of Object.entries(keyFields)) {
     input.disabled = id !== providerSelect.value;
     document.querySelector(`#${id}-fields`).hidden = input.disabled;
@@ -101,6 +113,7 @@ function updateSettingsFields() {
 
 function openSettings() {
   providerSelect.value = state.provider;
+  modelSelect.value = state.openaiModel.id;
   for (const [id, input] of Object.entries(keyFields)) input.value = state.keys[id];
   updateSettingsFields();
   settings.showModal();
@@ -124,6 +137,9 @@ document.querySelector('#settings-form').addEventListener('submit', () => {
   if (id === 'deepseek') {
     if (key) localStorage.setItem(DEEPSEEK_KEY, key);
     else localStorage.removeItem(DEEPSEEK_KEY);
+  } else {
+    state.openaiModel = openaiModels[modelSelect.selectedIndex];
+    localStorage.setItem(OPENAI_MODEL_KEY, state.openaiModel.id);
   }
   const label = document.querySelector('#analysis-label');
   if (label) label.textContent = providers[id].name + ' 解读';
@@ -185,6 +201,9 @@ function renderChart() {
 async function requestAiAnalysis() {
   const output = document.querySelector('#ai-output');
   const provider = providers[state.provider];
+  const isOpenAI = state.provider === 'openai';
+  const model = isOpenAI ? state.openaiModel.id : provider.model;
+  const readingTitle = isOpenAI ? `OpenAI · ${state.openaiModel.name}` : provider.name;
   const apiKey = state.keys[state.provider];
   if (!apiKey) { openSettings(); return; }
   const button = document.querySelector('#ai-analysis');
@@ -194,21 +213,25 @@ async function requestAiAnalysis() {
   const chartData = { gender, solar, lunar, pillars, dayMaster, elements, luck };
   const currentDate = new Date().toLocaleDateString('zh-CN');
   const prompt = `你是一位谨慎的中国传统命理文化研究者。请基于以下已排好的八字，输出中文分析，使用“倾向、可能、有迹象”等措辞，不做绝对预测，不给医疗/财务确定建议。当前日期是${currentDate}。结构必须包括：日主强弱、五行结构、十神关系、大运提示、事业/关系/身心建议、近期建议、3条可用于自我观察的历史事件校准问题。近期建议请单独使用“近期建议（未来30天）”和“近期建议（未来90天）”两个小标题，分别给出事业/学习、关系沟通、作息与身心、可执行行动、需要留意的风险各1-2条，建议要具体但不要制造焦虑，也不要声称能确定预测结果。明确说明仅供传统文化学习与娱乐参考。\n命盘：${JSON.stringify(chartData)}`;
+  const instructions = '你输出温和、克制、结构清晰的中文传统文化分析。';
+  const body = isOpenAI
+    ? { model, instructions, input: prompt, store: false }
+    : {
+        model,
+        messages: [
+          { role: 'system', content: instructions },
+          { role: 'user', content: prompt }
+        ],
+        temperature: 0.7,
+        stream: false
+      };
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 60000);
+  const timeout = setTimeout(() => controller.abort(), isOpenAI ? 180000 : 60000);
   try {
     const response = await fetch(provider.endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-      body: JSON.stringify({
-        model: provider.model,
-        messages: [
-          { role: 'system', content: '你输出温和、克制、结构清晰的中文传统文化分析。' },
-          { role: 'user', content: prompt }
-        ],
-        stream: false,
-        ...provider.options
-      }),
+      body: JSON.stringify(body),
       redirect: 'error',
       signal: controller.signal
     });
@@ -217,22 +240,29 @@ async function requestAiAnalysis() {
       const hints = {
         401: '请检查 API Key 是否正确。',
         402: '请检查账户余额。',
-        403: '请检查账户权限或服务可用地区。',
-        404: `请确认账户可以使用 ${provider.model}。`,
+        403: isOpenAI ? '请检查账户权限和服务地区，或在「AI 设置」切换模型。' : '请检查账户权限或服务可用地区。',
+        404: isOpenAI ? '该模型不可用，请在「AI 设置」切换模型。' : `请确认账户可以使用 ${model}。`,
         429: '请检查 API 额度或稍后重试。'
       };
       throw new Error(`请求失败（HTTP ${response.status}）。${hints[response.status] || '请稍后重试。'}`);
     }
     const payload = await response.json();
-    const text = payload?.choices?.[0]?.message?.content;
+    if (isOpenAI && payload?.status === 'incomplete') throw new Error('解读未完成，请稍后重试或切换模型。');
+    const text = isOpenAI
+      ? payload?.output?.filter(item => item.type === 'message')
+          .flatMap(item => item.content ?? [])
+          .filter(part => part.type === 'output_text')
+          .map(part => part.text)
+          .join('\n')
+      : payload?.choices?.[0]?.message?.content;
     if (typeof text !== 'string' || !text.trim()) throw new Error('未返回有效解读，请稍后重试。');
-    output.innerHTML = `<div class="ai-card"><div class="card-title">${provider.name} READING <span>AI 辅助解读</span></div><div class="markdown">${formatText(text)}</div><small>提示：AI 解读可能有误，请将其作为传统文化视角下的自我观察材料。</small></div>`;
+    output.innerHTML = `<div class="ai-card"><div class="card-title">${readingTitle} READING <span>AI 辅助解读</span></div><div class="markdown">${formatText(text)}</div><small>提示：AI 解读可能有误，请将其作为传统文化视角下的自我观察材料。</small></div>`;
   } catch (error) {
     let message = error.message;
     if (error.name === 'AbortError') message = '请求超时，请稍后重试。';
     if (error instanceof TypeError) message = '连接失败，请检查网络或密钥格式。';
     if (error instanceof SyntaxError) message = '响应格式异常，请稍后重试。';
-    output.innerHTML = `<div class="error-card">${provider.name} ${escapeHtml(message)}</div>`;
+    output.innerHTML = `<div class="error-card">${readingTitle} ${escapeHtml(message)}</div>`;
   } finally {
     clearTimeout(timeout);
     button.disabled = false;
