@@ -2,7 +2,22 @@ import { Solar, Lunar } from 'lunar-javascript';
 import './style.css';
 
 const STORAGE_KEY = 'xuanheng-bazi-charts';
-const API_KEY = 'xuanheng-deepseek-api-key';
+const DEEPSEEK_KEY = 'xuanheng-deepseek-api-key';
+const PROVIDER_KEY = 'xuanheng-ai-provider';
+const providers = {
+  deepseek: {
+    name: 'DeepSeek',
+    endpoint: 'https://api.deepseek.com/chat/completions',
+    model: 'deepseek-v4-flash',
+    options: { temperature: 0.7 }
+  },
+  openai: {
+    name: 'OpenAI',
+    endpoint: 'https://api.openai.com/v1/chat/completions',
+    model: 'gpt-5.4-mini',
+    options: { store: false }
+  }
+};
 const GAN = ['甲','乙','丙','丁','戊','己','庚','辛','壬','癸'];
 const ZHI = ['子','丑','寅','卯','辰','巳','午','未','申','酉','戌','亥'];
 const WUXING = {甲:'木',乙:'木',丙:'火',丁:'火',戊:'土',己:'土',庚:'金',辛:'金',壬:'水',癸:'水',子:'水',丑:'土',寅:'木',卯:'木',辰:'土',巳:'火',午:'火',未:'土',申:'金',酉:'金',戌:'土',亥:'水'};
@@ -11,13 +26,18 @@ const HIDDEN = {子:['癸'],丑:['己','癸','辛'],寅:['甲','丙','戊'],卯:
 const TEN_GOD = {same:'比肩',sameOpp:'劫财',produce:'食神',produceOpp:'伤官',produced:'偏印',producedOpp:'正印',control:'偏财',controlOpp:'正财',controlled:'七杀',controlledOpp:'正官'};
 const ELEMENT_TONE = {木:'wood',火:'fire',土:'earth',金:'metal',水:'water'};
 
-const state = { chart: null, activeTab: 'chart', saved: loadSaved(), apiKey: localStorage.getItem(API_KEY) || '' };
+const state = {
+  chart: null,
+  saved: loadSaved(),
+  provider: localStorage.getItem(PROVIDER_KEY) === 'openai' ? 'openai' : 'deepseek',
+  keys: { deepseek: localStorage.getItem(DEEPSEEK_KEY) || '', openai: '' }
+};
 
 document.querySelector('#app').innerHTML = `
   <div class="grain"></div>
-  <header class="topbar"><a class="brand" href="#top"><span class="brand-mark">玄</span><span><b>玄衡</b><small>BAZI MINGLI</small></span></a><nav><a href="#calculator">开始排盘</a><a href="#saved">我的命盘</a><button class="ghost-button" id="open-settings">DeepSeek 设置</button></nav></header>
+  <header class="topbar"><a class="brand" href="#top"><span class="brand-mark">玄</span><span><b>玄衡</b><small>BAZI MINGLI</small></span></a><nav><a href="#calculator">开始排盘</a><a href="#saved">我的命盘</a><button class="ghost-button" id="open-settings">AI 设置</button></nav></header>
   <main id="top">
-    <section class="hero"><div class="eyebrow"><span class="dot"></span>东方时间观 · 四柱命理工具</div><h1>把出生时刻，<em>还原成一张命盘。</em></h1><p>以节气为界，排出年、月、日、时四柱。保存属于你的命盘，再用 DeepSeek 将传统术语翻译成清晰、克制的生活提示。</p><div class="hero-meta"><span>阳历 · 农历</span><i></i><span>五行 · 十神 · 大运</span><i></i><span>仅供文化参考</span></div></section>
+    <section class="hero"><div class="eyebrow"><span class="dot"></span>东方时间观 · 四柱命理工具</div><h1>把出生时刻，<em>还原成一张命盘。</em></h1><p>以节气为界，排出年、月、日、时四柱。保存属于你的命盘，再用 DeepSeek 或 OpenAI 将传统术语翻译成清晰、克制的生活提示。</p><div class="hero-meta"><span>阳历 · 农历</span><i></i><span>五行 · 十神 · 大运</span><i></i><span>仅供文化参考</span></div></section>
     <section class="workspace" id="calculator">
       <aside class="panel form-panel"><div class="section-kicker">01 / 输入出生信息</div><h2>先找到你的时间坐标</h2><p class="muted">信息只保存在这台设备的浏览器中，不会自动上传。</p><form id="bazi-form">
         <label>姓名 <span>可选</span><input name="name" placeholder="例如：林知夏" maxlength="20" /></label>
@@ -33,15 +53,82 @@ document.querySelector('#app').innerHTML = `
     <section id="saved" class="saved-section"><div class="section-kicker">02 / 已保存命盘</div><div class="saved-heading"><h2>留住每一次自我观察</h2><span id="saved-count"></span></div><div id="saved-list" class="saved-list"></div></section>
   </main>
   <footer><span>玄衡 · XUANHENG BAZI</span><span>命理分析仅供传统文化学习与娱乐参考</span></footer>
-  <dialog id="settings-dialog"><form method="dialog" id="settings-form"><button class="close-dialog" value="cancel">×</button><div class="section-kicker">DEEPSEEK / API</div><h2>连接你的分析助手</h2><p class="muted">API Key 仅保存在当前浏览器的本地存储中。首次使用前，请确认你已了解 DeepSeek 的计费与隐私政策。</p><label>DeepSeek API Key<input id="api-key" type="password" placeholder="sk-..." value="${escapeHtml(state.apiKey)}" autocomplete="off" /></label><div class="dialog-actions"><button class="ghost-button" value="cancel">取消</button><button class="primary-button" value="default">保存设置</button></div></form></dialog>
+  <dialog id="settings-dialog" aria-labelledby="settings-title">
+    <form method="dialog" id="settings-form">
+      <button type="button" class="close-dialog" aria-label="关闭">×</button>
+      <div class="section-kicker">AI / API</div>
+      <h2 id="settings-title">连接你的分析助手</h2>
+      <label>解读服务
+        <select id="ai-provider" autofocus>
+          <option value="deepseek">DeepSeek</option>
+          <option value="openai">OpenAI</option>
+        </select>
+      </label>
+      <div id="deepseek-fields">
+        <label>DeepSeek API Key<input type="password" id="deepseek-key" placeholder="sk-..." autocomplete="off" /></label>
+        <p class="muted">密钥保存在当前浏览器中。清空后保存即可移除。</p>
+      </div>
+      <div id="openai-fields" hidden>
+        <label>OpenAI API Key<input type="password" id="openai-key" placeholder="sk-..." autocomplete="off" /></label>
+        <p class="muted">使用 GPT-5.4 mini。密钥仅在当前页面有效，刷新或关闭后需重新输入。请仅在可信设备上使用个人密钥。</p>
+      </div>
+      <p class="muted">点击解读时，浏览器会将密钥和命盘数据直接发送给所选服务商，可能产生 API 费用。姓名和出生地点不会发送。</p>
+      <div class="dialog-actions">
+        <button type="button" class="ghost-button">取消</button>
+        <button type="submit" class="primary-button">保存设置</button>
+      </div>
+    </form>
+  </dialog>
 `;
 
 const form = document.querySelector('#bazi-form');
 form.elements.solarDate.value = new Date().toISOString().slice(0,10);
 form.elements.calendar.addEventListener('change', () => { document.querySelector('#solar-fields').classList.toggle('hidden', form.elements.calendar.value !== 'solar'); document.querySelector('#lunar-fields').classList.toggle('hidden', form.elements.calendar.value === 'solar'); });
 form.addEventListener('submit', (event) => { event.preventDefault(); try { state.chart = makeChart(new FormData(form)); renderChart(); } catch (error) { showToast(error.message || '请检查出生信息'); } });
-document.querySelector('#open-settings').addEventListener('click', () => document.querySelector('#settings-dialog').showModal());
-document.querySelector('#settings-form').addEventListener('submit', (event) => { if (event.submitter?.value === 'default') { state.apiKey = document.querySelector('#api-key').value.trim(); localStorage.setItem(API_KEY, state.apiKey); showToast('DeepSeek 设置已保存'); } });
+const settings = document.querySelector('#settings-dialog');
+const providerSelect = document.querySelector('#ai-provider');
+const keyFields = {
+  deepseek: document.querySelector('#deepseek-key'),
+  openai: document.querySelector('#openai-key')
+};
+
+function updateSettingsFields() {
+  for (const [id, input] of Object.entries(keyFields)) {
+    input.disabled = id !== providerSelect.value;
+    document.querySelector(`#${id}-fields`).hidden = input.disabled;
+  }
+}
+
+function openSettings() {
+  providerSelect.value = state.provider;
+  for (const [id, input] of Object.entries(keyFields)) input.value = state.keys[id];
+  updateSettingsFields();
+  settings.showModal();
+  if (!state.keys[state.provider]) keyFields[state.provider].focus();
+}
+
+document.querySelector('#open-settings').addEventListener('click', openSettings);
+providerSelect.addEventListener('change', updateSettingsFields);
+settings.querySelectorAll('button[type="button"]').forEach(button => {
+  button.addEventListener('click', () => settings.close());
+});
+settings.addEventListener('close', () => {
+  for (const input of Object.values(keyFields)) input.value = '';
+});
+document.querySelector('#settings-form').addEventListener('submit', () => {
+  const id = providerSelect.value;
+  const key = keyFields[id].value.trim();
+  state.provider = id;
+  state.keys[id] = key;
+  localStorage.setItem(PROVIDER_KEY, id);
+  if (id === 'deepseek') {
+    if (key) localStorage.setItem(DEEPSEEK_KEY, key);
+    else localStorage.removeItem(DEEPSEEK_KEY);
+  }
+  const label = document.querySelector('#analysis-label');
+  if (label) label.textContent = providers[id].name + ' 解读';
+  showToast(key ? `${providers[id].name} 设置已保存` : `尚未配置 ${providers[id].name} API Key`);
+});
 renderSaved();
 
 function makeChart(data) {
@@ -85,46 +172,67 @@ function buildLuck(eight, gender, solar) {
 
 function renderChart() {
   const c = state.chart;
-  document.querySelector('#result').innerHTML = `<div class="chart-header"><div><div class="section-kicker">命盘结果 / ${escapeHtml(c.solar.slice(0,10))}</div><h2>${escapeHtml(c.name)} <span>${c.gender} · ${escapeHtml(c.place)}</span></h2><p class="muted">阳历 ${c.solar.slice(0,16).replace('T',' ')}　·　农历 ${escapeHtml(c.lunar)}</p></div><div class="chart-actions"><button class="ghost-button" id="save-chart">保存命盘</button><button class="primary-button small" id="ai-analysis">DeepSeek 解读 <b>↗</b></button></div></div>
+  document.querySelector('#result').innerHTML = `<div class="chart-header"><div><div class="section-kicker">命盘结果 / ${escapeHtml(c.solar.slice(0,10))}</div><h2>${escapeHtml(c.name)} <span>${c.gender} · ${escapeHtml(c.place)}</span></h2><p class="muted">阳历 ${c.solar.slice(0,16).replace('T',' ')}　·　农历 ${escapeHtml(c.lunar)}</p></div><div class="chart-actions"><button class="ghost-button" id="save-chart">保存命盘</button><button class="primary-button small" id="ai-analysis"><span id="analysis-label">${providers[state.provider].name} 解读</span> <b>↗</b></button></div></div>
     <div class="pillars">${c.pillars.map(p => `<div class="pillar-card"><span class="pillar-label">${p.label}</span><strong class="${ELEMENT_TONE[p.element]}">${p.gan}</strong><strong class="${ELEMENT_TONE[WUXING[p.zhi]]}">${p.zhi}</strong><small>${p.element} · 藏${p.hidden.join('、')}</small></div>`).join('')}</div>
     <div class="result-grid"><div class="insight-card"><div class="card-title">日主 <span>DAY MASTER</span></div><div class="master-symbol ${ELEMENT_TONE[WUXING[c.dayMaster]]}">${c.dayMaster}</div><h3>${WUXING[c.dayMaster]} · ${YANG_GAN.has(c.dayMaster) ? '阳' : '阴'}性</h3><p>日柱天干是命盘的中心。接下来从得令、得地、得势三个角度观察日主强弱。</p></div><div class="insight-card elements-card"><div class="card-title">五行结构 <span>ELEMENTS</span></div>${Object.entries(c.elements).map(([key,value]) => `<div class="element-row"><b>${key}</b><div class="bar"><i class="${ELEMENT_TONE[key]}" style="width:${Math.min(100, value/2.1*100)}%"></i></div><span>${value.toFixed(1)}</span></div>`).join('')}<small class="card-foot">藏干按辅助权重计入 · 仅作结构参考</small></div></div>
     <div class="luck-card"><div class="card-title">大运排列 <span>MAJOR CYCLES</span><small>顺逆排 · 每十年一运</small></div><div class="luck-track">${c.luck.map(l => `<div class="luck-item ${l.active?'active':''}"><b>${l.value}</b><span>${l.age}</span><small>${l.years}</small></div>`).join('')}</div></div>
-    <div class="analysis-preview"><div><div class="card-title">命理分析 <span>READING</span></div><h3>让复杂术语，回到你的生活语境</h3><p>基于四柱、五行、十神与大运，生成一份中性、可读、带有不确定性边界的传统文化解读，并给出未来 30 天与 90 天的近期建议。</p></div><button class="text-button" id="scroll-settings">配置 DeepSeek <b>→</b></button></div><div id="ai-output"></div>`;
+    <div class="analysis-preview"><div><div class="card-title">命理分析 <span>READING</span></div><h3>让复杂术语，回到你的生活语境</h3><p>基于四柱、五行、十神与大运，生成一份中性、可读、带有不确定性边界的传统文化解读，并给出未来 30 天与 90 天的近期建议。</p></div><button class="text-button" id="scroll-settings">AI 设置 <b>→</b></button></div><div id="ai-output"></div>`;
   document.querySelector('#save-chart').addEventListener('click', () => saveChart(c));
   document.querySelector('#ai-analysis').addEventListener('click', requestAiAnalysis);
-  document.querySelector('#scroll-settings').addEventListener('click', () => document.querySelector('#settings-dialog').showModal());
+  document.querySelector('#scroll-settings').addEventListener('click', openSettings);
 }
 
 async function requestAiAnalysis() {
   const output = document.querySelector('#ai-output');
-  if (!state.apiKey) { document.querySelector('#settings-dialog').showModal(); showToast('请先配置 DeepSeek API Key'); return; }
+  const provider = providers[state.provider];
+  const apiKey = state.keys[state.provider];
+  if (!apiKey) { openSettings(); return; }
   const button = document.querySelector('#ai-analysis');
   button.disabled = true;
   output.innerHTML = '<div class="loading-card"><span class="spinner"></span>正在把命盘翻译成清晰的文字…</div>';
-  const c = state.chart;
+  const { gender, solar, lunar, pillars, dayMaster, elements, luck } = state.chart;
+  const chartData = { gender, solar, lunar, pillars, dayMaster, elements, luck };
   const currentDate = new Date().toLocaleDateString('zh-CN');
-  const prompt = `你是一位谨慎的中国传统命理文化研究者。请基于以下已排好的八字，输出中文分析，使用“倾向、可能、有迹象”等措辞，不做绝对预测，不给医疗/财务确定建议。当前日期是${currentDate}。结构必须包括：日主强弱、五行结构、十神关系、大运提示、事业/关系/身心建议、近期建议、3条可用于自我观察的历史事件校准问题。近期建议请单独使用“近期建议（未来30天）”和“近期建议（未来90天）”两个小标题，分别给出事业/学习、关系沟通、作息与身心、可执行行动、需要留意的风险各1-2条，建议要具体但不要制造焦虑，也不要声称能确定预测结果。明确说明仅供传统文化学习与娱乐参考。\n命盘：${JSON.stringify(c)}`;
+  const prompt = `你是一位谨慎的中国传统命理文化研究者。请基于以下已排好的八字，输出中文分析，使用“倾向、可能、有迹象”等措辞，不做绝对预测，不给医疗/财务确定建议。当前日期是${currentDate}。结构必须包括：日主强弱、五行结构、十神关系、大运提示、事业/关系/身心建议、近期建议、3条可用于自我观察的历史事件校准问题。近期建议请单独使用“近期建议（未来30天）”和“近期建议（未来90天）”两个小标题，分别给出事业/学习、关系沟通、作息与身心、可执行行动、需要留意的风险各1-2条，建议要具体但不要制造焦虑，也不要声称能确定预测结果。明确说明仅供传统文化学习与娱乐参考。\n命盘：${JSON.stringify(chartData)}`;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 60000);
   try {
-    const response = await fetch('https://api.deepseek.com/chat/completions', {
-      method:'POST',
-      headers:{'Content-Type':'application/json','Authorization':`Bearer ${state.apiKey}`},
-      body:JSON.stringify({model:'deepseek-v4-flash',messages:[{role:'system',content:'你输出温和、克制、结构清晰的中文传统文化分析。'},{role:'user',content:prompt}],temperature:0.7,stream:false}),
+    const response = await fetch(provider.endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+      body: JSON.stringify({
+        model: provider.model,
+        messages: [
+          { role: 'system', content: '你输出温和、克制、结构清晰的中文传统文化分析。' },
+          { role: 'user', content: prompt }
+        ],
+        stream: false,
+        ...provider.options
+      }),
+      redirect: 'error',
       signal: controller.signal
     });
-    const raw = await response.text();
-    let payload = {};
-    try { payload = raw ? JSON.parse(raw) : {}; } catch { payload = {}; }
     if (!response.ok) {
-      const detail = payload.error?.message || payload.message || `HTTP ${response.status}`;
-      throw new Error(`DeepSeek 请求失败：${detail}`);
+      // Authentication errors can echo part of the key. Never display raw API errors.
+      const hints = {
+        401: '请检查 API Key 是否正确。',
+        402: '请检查账户余额。',
+        403: '请检查账户权限或服务可用地区。',
+        404: `请确认账户可以使用 ${provider.model}。`,
+        429: '请检查 API 额度或稍后重试。'
+      };
+      throw new Error(`请求失败（HTTP ${response.status}）。${hints[response.status] || '请稍后重试。'}`);
     }
-    const text = payload.choices?.[0]?.message?.content || '未能获得分析结果';
-    output.innerHTML = `<div class="ai-card"><div class="card-title">DEEPSEEK READING <span>AI 辅助解读</span></div><div class="markdown">${formatText(text)}</div><small>提示：AI 解读可能有误，请将其作为传统文化视角下的自我观察材料。</small></div>`;
+    const payload = await response.json();
+    const text = payload?.choices?.[0]?.message?.content;
+    if (typeof text !== 'string' || !text.trim()) throw new Error('未返回有效解读，请稍后重试。');
+    output.innerHTML = `<div class="ai-card"><div class="card-title">${provider.name} READING <span>AI 辅助解读</span></div><div class="markdown">${formatText(text)}</div><small>提示：AI 解读可能有误，请将其作为传统文化视角下的自我观察材料。</small></div>`;
   } catch (error) {
-    const message = error.name === 'AbortError' ? 'DeepSeek 请求超时，请检查网络或稍后重试。' : error.message;
-    output.innerHTML = `<div class="error-card">${escapeHtml(message)}<br><small>API Key 不会上传到本项目服务器，仅用于当前浏览器向 DeepSeek 发起请求。</small></div>`;
+    let message = error.message;
+    if (error.name === 'AbortError') message = '请求超时，请稍后重试。';
+    if (error instanceof TypeError) message = '连接失败，请检查网络或密钥格式。';
+    if (error instanceof SyntaxError) message = '响应格式异常，请稍后重试。';
+    output.innerHTML = `<div class="error-card">${provider.name} ${escapeHtml(message)}</div>`;
   } finally {
     clearTimeout(timeout);
     button.disabled = false;

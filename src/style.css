@@ -4,3 +4,8 @@
 @media(max-width:480px){.hero h1{font-size:42px}.hero-meta{flex-wrap:wrap;gap:10px}.hero-meta i{display:none}.form-panel{padding:20px}.three-col{gap:6px}.chart-header{padding:22px 18px}.chart-header h2{font-size:22px}.chart-actions .primary-button.small{flex:1;justify-content:center}.result-grid,.luck-card,.analysis-preview,.ai-card,.loading-card,.error-card{margin-left:12px;margin-right:12px}.result-grid{padding:0 12px 12px}.pillars{padding:12px}.pillar-card small{font-size:8px}.saved-list{grid-template-columns:1fr}.saved-section{padding:70px 0}.saved-heading h2{font-size:23px}footer{display:block;line-height:2.2}}
 /* Responsive overflow guard */
 .workspace>*{min-width:0}.panel{min-width:0}
+#settings-form label{display:block;color:#c6c5bc;font-size:13px;margin-top:18px}
+#settings-form input,#settings-form select{display:block;width:100%;margin-top:6px;padding:11px 12px;background:#111518;color:var(--paper);border:1px solid #414744;border-radius:2px}
+#settings-form :is(input,select):focus{outline:1px solid var(--gold)}
+#settings-form .muted{color:#a7ada6;line-height:1.75;margin:10px 0 0}
+#settings-form .dialog-actions{font-size:14px}
