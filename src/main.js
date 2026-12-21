@@ -1,5 +1,6 @@
 import { Solar, Lunar } from 'lunar-javascript';
 import './style.css';
+import { readOpenAIResponse } from './openai-stream.js';
 
 const STORAGE_KEY = 'xuanheng-bazi-charts';
 const DEEPSEEK_KEY = 'xuanheng-deepseek-api-key';
@@ -186,7 +187,10 @@ function buildLuck(eight, gender, solar) {
   return daYun.map(item => ({ age: `${item.getStartAge()}–${item.getEndAge()}岁`, value: item.getGanZhi(), years: `${item.getStartYear()}–${item.getEndYear()}`, active: currentYear >= item.getStartYear() && currentYear <= item.getEndYear() }));
 }
 
+let activeReading;
+
 function renderChart() {
+  activeReading?.abort();
   const c = state.chart;
   document.querySelector('#result').innerHTML = `<div class="chart-header"><div><div class="section-kicker">命盘结果 / ${escapeHtml(c.solar.slice(0,10))}</div><h2>${escapeHtml(c.name)} <span>${c.gender} · ${escapeHtml(c.place)}</span></h2><p class="muted">阳历 ${c.solar.slice(0,16).replace('T',' ')}　·　农历 ${escapeHtml(c.lunar)}</p></div><div class="chart-actions"><button class="ghost-button" id="save-chart">保存命盘</button><button class="primary-button small" id="ai-analysis"><span id="analysis-label">${providers[state.provider].name} 解读</span> <b>↗</b></button></div></div>
     <div class="pillars">${c.pillars.map(p => `<div class="pillar-card"><span class="pillar-label">${p.label}</span><strong class="${ELEMENT_TONE[p.element]}">${p.gan}</strong><strong class="${ELEMENT_TONE[WUXING[p.zhi]]}">${p.zhi}</strong><small>${p.element} · 藏${p.hidden.join('、')}</small></div>`).join('')}</div>
@@ -208,14 +212,35 @@ async function requestAiAnalysis() {
   if (!apiKey) { openSettings(); return; }
   const button = document.querySelector('#ai-analysis');
   button.disabled = true;
-  output.innerHTML = '<div class="loading-card"><span class="spinner"></span>正在把命盘翻译成清晰的文字…</div>';
+  output.innerHTML = `
+    <div class="loading-card">
+      <div><span class="spinner"></span><span class="reading-stage" role="status">正在连接 ${provider.name}…</span> <span class="elapsed"></span></div>
+      <button type="button" class="ghost-button">停止</button>
+    </div>
+    <div class="ai-card" hidden>
+      <div class="card-title">${readingTitle} <span>AI 辅助解读</span></div>
+      <div class="markdown streaming"></div>
+      <small>提示：AI 解读可能有误，请将其作为传统文化视角下的自我观察材料。</small>
+    </div>`;
+  const loading = output.querySelector('.loading-card');
+  const stage = loading.querySelector('.reading-stage');
+  const elapsed = loading.querySelector('.elapsed');
+  const card = output.querySelector('.ai-card');
+  const markdown = card.querySelector('.markdown');
+  const started = Date.now();
+  const clock = setInterval(() => {
+    elapsed.textContent = `${Math.floor((Date.now() - started) / 1000)} 秒`;
+  }, 1000);
+  if (loading.getBoundingClientRect().bottom > window.innerHeight) {
+    output.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
   const { gender, solar, lunar, pillars, dayMaster, elements, luck } = state.chart;
   const chartData = { gender, solar, lunar, pillars, dayMaster, elements, luck };
   const currentDate = new Date().toLocaleDateString('zh-CN');
   const prompt = `你是一位谨慎的中国传统命理文化研究者。请基于以下已排好的八字，输出中文分析，使用“倾向、可能、有迹象”等措辞，不做绝对预测，不给医疗/财务确定建议。当前日期是${currentDate}。结构必须包括：日主强弱、五行结构、十神关系、大运提示、事业/关系/身心建议、近期建议、3条可用于自我观察的历史事件校准问题。近期建议请单独使用“近期建议（未来30天）”和“近期建议（未来90天）”两个小标题，分别给出事业/学习、关系沟通、作息与身心、可执行行动、需要留意的风险各1-2条，建议要具体但不要制造焦虑，也不要声称能确定预测结果。明确说明仅供传统文化学习与娱乐参考。\n命盘：${JSON.stringify(chartData)}`;
   const instructions = '你输出温和、克制、结构清晰的中文传统文化分析。';
   const body = isOpenAI
-    ? { model, instructions, input: prompt, store: false }
+    ? { model, instructions, input: prompt, store: false, stream: true }
     : {
         model,
         messages: [
@@ -226,7 +251,28 @@ async function requestAiAnalysis() {
         stream: false
       };
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), isOpenAI ? 180000 : 60000);
+  activeReading = controller;
+  let timeout, timedOut = false;
+  function armTimeout(ms) {
+    clearTimeout(timeout);
+    timeout = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, ms);
+  }
+  // Allow time for initial reasoning. Once text arrives, only time out a stalled stream.
+  armTimeout(isOpenAI ? 300000 : 60000);
+  loading.querySelector('button').addEventListener('click', () => controller.abort());
+  const liveText = markdown.appendChild(document.createTextNode(''));
+  function appendText(delta) {
+    if (!delta) return;
+    if (card.hidden) {
+      card.hidden = false;
+      stage.textContent = '正在生成解读…';
+    }
+    liveText.appendData(delta);
+    armTimeout(180000);
+  }
   try {
     const response = await fetch(provider.endpoint, {
       method: 'POST',
@@ -246,25 +292,42 @@ async function requestAiAnalysis() {
       };
       throw new Error(`请求失败（HTTP ${response.status}）。${hints[response.status] || '请稍后重试。'}`);
     }
-    const payload = await response.json();
-    if (isOpenAI && payload?.status === 'incomplete') throw new Error('解读未完成，请稍后重试或切换模型。');
+    stage.textContent = '已连接，等待解读正文…';
     const text = isOpenAI
-      ? payload?.output?.filter(item => item.type === 'message')
-          .flatMap(item => item.content ?? [])
-          .filter(part => part.type === 'output_text')
-          .map(part => part.text)
-          .join('\n')
-      : payload?.choices?.[0]?.message?.content;
+      ? await readOpenAIResponse(response, appendText)
+      : (await response.json())?.choices?.[0]?.message?.content;
     if (typeof text !== 'string' || !text.trim()) throw new Error('未返回有效解读，请稍后重试。');
-    output.innerHTML = `<div class="ai-card"><div class="card-title">${readingTitle} READING <span>AI 辅助解读</span></div><div class="markdown">${formatText(text)}</div><small>提示：AI 解读可能有误，请将其作为传统文化视角下的自我观察材料。</small></div>`;
+    card.hidden = false;
+    markdown.innerHTML = formatText(text);
   } catch (error) {
+    const partial = liveText.data.trim().length > 0;
     let message = error.message;
-    if (error.name === 'AbortError') message = '请求超时，请稍后重试。';
-    if (error instanceof TypeError) message = '连接失败，请检查网络或密钥格式。';
-    if (error instanceof SyntaxError) message = '响应格式异常，请稍后重试。';
-    output.innerHTML = `<div class="error-card">${readingTitle} ${escapeHtml(message)}</div>`;
+    if (controller.signal.aborted) {
+      if (!timedOut) message = '已停止接收。';
+      else if (partial) message = '连续 3 分钟未收到新文字，已停止接收。';
+      else message = isOpenAI ? '等待 5 分钟仍未收到正文，请检查网络或切换模型。' : '请求超时，请稍后重试。';
+    } else if (error instanceof TypeError) {
+      message = partial ? '连接中断。' : '连接失败，请检查网络或密钥格式。';
+    } else if (error instanceof SyntaxError) {
+      message = '响应格式异常。';
+    }
+    if (partial) {
+      markdown.innerHTML = formatText(liveText.data);
+      message += '已保留本次收到的部分解读。';
+    } else {
+      card.remove();
+    }
+    const notice = document.createElement('div');
+    notice.className = 'error-card';
+    notice.setAttribute('role', 'status');
+    notice.textContent = `${readingTitle} ${message}`;
+    output.prepend(notice);
   } finally {
     clearTimeout(timeout);
+    clearInterval(clock);
+    loading.remove();
+    markdown.classList.remove('streaming');
+    if (activeReading === controller) activeReading = null;
     button.disabled = false;
   }
 }

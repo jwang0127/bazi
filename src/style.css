@@ -9,3 +9,11 @@
 #settings-form :is(input,select):focus{outline:1px solid var(--gold)}
 #settings-form .muted{color:#a7ada6;line-height:1.75;margin:10px 0 0}
 #settings-form .dialog-actions{font-size:14px}
+#ai-output{scroll-margin-top:88px}
+.loading-card{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.loading-card .ghost-button{flex:none;padding:6px 12px}
+.loading-card .elapsed{white-space:nowrap;font-variant-numeric:tabular-nums}
+.ai-card .markdown{overflow-wrap:anywhere}
+.ai-card .streaming{white-space:pre-wrap}
+.ai-card .card-title{flex-wrap:wrap;row-gap:4px}
+.ai-card .card-title span{white-space:nowrap}
