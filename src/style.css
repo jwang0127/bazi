@@ -17,3 +17,6 @@
 .ai-card .streaming{white-space:pre-wrap}
 .ai-card .card-title{flex-wrap:wrap;row-gap:4px}
 .ai-card .card-title span{white-space:nowrap}
+.model-check{display:flex;align-items:baseline;gap:12px;font-size:12px;margin-top:10px;color:#a7ada6}
+.model-check button{padding:4px 0}
+.model-check button:disabled{opacity:.65;cursor:wait}

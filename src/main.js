@@ -81,7 +81,11 @@ document.querySelector('#app').innerHTML = `
           </select>
         </label>
         <label>OpenAI API Key<input type="password" id="openai-key" placeholder="sk-..." autocomplete="off" /></label>
-        <p class="muted">模型选择会保存在浏览器中。密钥仅在当前页面有效，刷新后需重新输入。请仅在可信设备上使用。</p>
+        <div class="model-check">
+          <button type="button" id="check-model" class="text-button">检查模型访问</button>
+          <span id="model-status" role="status">仅向 OpenAI 查询模型，不发送命盘。</span>
+        </div>
+        <p class="muted">已启用流式解读。浏览器会记住模型，密钥仅在当前页面有效，刷新后需重新输入。</p>
       </div>
       <p class="muted">点击解读时，浏览器会将密钥和命盘数据直接发送给所选服务商，可能产生 API 费用。姓名和出生地点不会发送。</p>
       <div class="dialog-actions">
@@ -104,7 +108,68 @@ const keyFields = {
   openai: document.querySelector('#openai-key')
 };
 
+function readingLabel() {
+  return state.provider === 'openai' ? 'OpenAI 流式解读' : 'DeepSeek 解读';
+}
+
+const checkButton = document.querySelector('#check-model');
+const modelStatus = document.querySelector('#model-status');
+let modelCheck;
+function resetModelCheck() {
+  modelCheck?.abort();
+  modelCheck = null;
+  checkButton.disabled = false;
+  modelStatus.textContent = '仅向 OpenAI 查询模型，不发送命盘。';
+}
+
+checkButton.addEventListener('click', async () => {
+  const key = keyFields.openai.value.trim();
+  if (!key) {
+    modelStatus.textContent = '请先填写 OpenAI API Key。';
+    keyFields.openai.focus();
+    return;
+  }
+  const model = openaiModels[modelSelect.selectedIndex];
+  const controller = new AbortController();
+  modelCheck = controller;
+  const timeout = setTimeout(() => controller.abort(), 15000);
+  checkButton.disabled = true;
+  modelStatus.textContent = '正在查询…';
+  try {
+    const response = await fetch(`https://api.openai.com/v1/models/${model.id}`, {
+      headers: { Authorization: `Bearer ${key}` },
+      signal: controller.signal, redirect: 'error', cache: 'no-store'
+    });
+    const hints = {
+      401: '密钥验证失败，请检查密钥。',
+      403: '请检查密钥的模型读取权限和服务地区。',
+      404: '未找到此模型或当前项目无权访问，请切换模型。',
+      429: '请求受限，请检查账户额度或稍后再试。'
+    };
+    const found = response.ok && (await response.json()).id === model.id;
+    if (controller !== modelCheck) return;
+    modelStatus.textContent = found
+      ? `已查到 ${model.name}。尚未测试生成权限和额度。`
+      : `HTTP ${response.status} · ${hints[response.status] || '未能确认模型，请稍后再试。'}`;
+  } catch {
+    if (controller === modelCheck) {
+      modelStatus.textContent = controller.signal.aborted
+        ? '连接 OpenAI 超过 15 秒，请检查网络。'
+        : '无法查询模型，请检查网络和密钥格式。';
+    }
+  } finally {
+    clearTimeout(timeout);
+    if (controller === modelCheck) {
+      modelCheck = null;
+      checkButton.disabled = false;
+    }
+  }
+});
+modelSelect.addEventListener('change', resetModelCheck);
+keyFields.openai.addEventListener('input', resetModelCheck);
+
 function updateSettingsFields() {
+  resetModelCheck();
   modelSelect.disabled = providerSelect.value !== 'openai';
   for (const [id, input] of Object.entries(keyFields)) {
     input.disabled = id !== providerSelect.value;
@@ -123,10 +188,11 @@ function openSettings() {
 
 document.querySelector('#open-settings').addEventListener('click', openSettings);
 providerSelect.addEventListener('change', updateSettingsFields);
-settings.querySelectorAll('button[type="button"]').forEach(button => {
+settings.querySelectorAll('.close-dialog, .dialog-actions .ghost-button').forEach(button => {
   button.addEventListener('click', () => settings.close());
 });
 settings.addEventListener('close', () => {
+  resetModelCheck();
   for (const input of Object.values(keyFields)) input.value = '';
 });
 document.querySelector('#settings-form').addEventListener('submit', () => {
@@ -143,7 +209,7 @@ document.querySelector('#settings-form').addEventListener('submit', () => {
     localStorage.setItem(OPENAI_MODEL_KEY, state.openaiModel.id);
   }
   const label = document.querySelector('#analysis-label');
-  if (label) label.textContent = providers[id].name + ' 解读';
+  if (label) label.textContent = readingLabel();
   showToast(key ? `${providers[id].name} 设置已保存` : `尚未配置 ${providers[id].name} API Key`);
 });
 renderSaved();
@@ -192,7 +258,7 @@ let activeReading;
 function renderChart() {
   activeReading?.abort();
   const c = state.chart;
-  document.querySelector('#result').innerHTML = `<div class="chart-header"><div><div class="section-kicker">命盘结果 / ${escapeHtml(c.solar.slice(0,10))}</div><h2>${escapeHtml(c.name)} <span>${c.gender} · ${escapeHtml(c.place)}</span></h2><p class="muted">阳历 ${c.solar.slice(0,16).replace('T',' ')}　·　农历 ${escapeHtml(c.lunar)}</p></div><div class="chart-actions"><button class="ghost-button" id="save-chart">保存命盘</button><button class="primary-button small" id="ai-analysis"><span id="analysis-label">${providers[state.provider].name} 解读</span> <b>↗</b></button></div></div>
+  document.querySelector('#result').innerHTML = `<div class="chart-header"><div><div class="section-kicker">命盘结果 / ${escapeHtml(c.solar.slice(0,10))}</div><h2>${escapeHtml(c.name)} <span>${c.gender} · ${escapeHtml(c.place)}</span></h2><p class="muted">阳历 ${c.solar.slice(0,16).replace('T',' ')}　·　农历 ${escapeHtml(c.lunar)}</p></div><div class="chart-actions"><button class="ghost-button" id="save-chart">保存命盘</button><button class="primary-button small" id="ai-analysis"><span id="analysis-label">${readingLabel()}</span> <b>↗</b></button></div></div>
     <div class="pillars">${c.pillars.map(p => `<div class="pillar-card"><span class="pillar-label">${p.label}</span><strong class="${ELEMENT_TONE[p.element]}">${p.gan}</strong><strong class="${ELEMENT_TONE[WUXING[p.zhi]]}">${p.zhi}</strong><small>${p.element} · 藏${p.hidden.join('、')}</small></div>`).join('')}</div>
     <div class="result-grid"><div class="insight-card"><div class="card-title">日主 <span>DAY MASTER</span></div><div class="master-symbol ${ELEMENT_TONE[WUXING[c.dayMaster]]}">${c.dayMaster}</div><h3>${WUXING[c.dayMaster]} · ${YANG_GAN.has(c.dayMaster) ? '阳' : '阴'}性</h3><p>日柱天干是命盘的中心。接下来从得令、得地、得势三个角度观察日主强弱。</p></div><div class="insight-card elements-card"><div class="card-title">五行结构 <span>ELEMENTS</span></div>${Object.entries(c.elements).map(([key,value]) => `<div class="element-row"><b>${key}</b><div class="bar"><i class="${ELEMENT_TONE[key]}" style="width:${Math.min(100, value/2.1*100)}%"></i></div><span>${value.toFixed(1)}</span></div>`).join('')}<small class="card-foot">藏干按辅助权重计入 · 仅作结构参考</small></div></div>
     <div class="luck-card"><div class="card-title">大运排列 <span>MAJOR CYCLES</span><small>顺逆排 · 每十年一运</small></div><div class="luck-track">${c.luck.map(l => `<div class="luck-item ${l.active?'active':''}"><b>${l.value}</b><span>${l.age}</span><small>${l.years}</small></div>`).join('')}</div></div>
@@ -252,7 +318,7 @@ async function requestAiAnalysis() {
       };
   const controller = new AbortController();
   activeReading = controller;
-  let timeout, timedOut = false;
+  let timeout, timedOut = false, connected = false;
   function armTimeout(ms) {
     clearTimeout(timeout);
     timeout = setTimeout(() => {
@@ -292,6 +358,7 @@ async function requestAiAnalysis() {
       };
       throw new Error(`请求失败（HTTP ${response.status}）。${hints[response.status] || '请稍后重试。'}`);
     }
+    connected = true;
     stage.textContent = '已连接，等待解读正文…';
     const text = isOpenAI
       ? await readOpenAIResponse(response, appendText)
@@ -305,7 +372,10 @@ async function requestAiAnalysis() {
     if (controller.signal.aborted) {
       if (!timedOut) message = '已停止接收。';
       else if (partial) message = '连续 3 分钟未收到新文字，已停止接收。';
-      else message = isOpenAI ? '等待 5 分钟仍未收到正文，请检查网络或切换模型。' : '请求超时，请稍后重试。';
+      else if (!isOpenAI) message = 'DeepSeek 等待 60 秒后超时。';
+      else message = connected
+        ? '已连接，但等待 5 分钟仍未收到正文。可在「AI 设置」切换模型。'
+        : '等待 5 分钟仍未收到响应。请在「AI 设置」检查模型访问及网络。';
     } else if (error instanceof TypeError) {
       message = partial ? '连接中断。' : '连接失败，请检查网络或密钥格式。';
     } else if (error instanceof SyntaxError) {
